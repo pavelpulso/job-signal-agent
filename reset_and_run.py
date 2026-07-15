@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """
-Сброс: очистка листов Jobs, JobDescriptions и PipelineLog в Google Sheets (новый «чистый» поток, напр. только JobSpy), удаление сообщений бота в Telegram
-(из лога + из очереди getUpdates + опционально sweep по message_id), затем запуск main.
+Reset: clear Jobs, JobDescriptions, and PipelineLog sheets; purge Telegram bot messages
+(log + getUpdates queue + optional message_id sweep); then run main.py.
 
-Примеры:
+Examples:
   python reset_and_run.py --max-jobs 10
   python reset_and_run.py --max-jobs 5 --tg-sweep-from 120 --tg-sweep-depth 150
-  # если в канале только посты бота подряд: sweep с последнего видимого id вниз
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-# main.py — конфиг и доступ к таблице (подтянет .env при импорте)
 from main import (
     CREDS_FILE,
     JOB_DESCRIPTIONS_SHEET_NAME,
@@ -38,11 +36,11 @@ from main import (
 def _clear_worksheet_data_rows(ws, title: str) -> int:
     values = ws.get_all_values()
     if len(values) <= 1:
-        print(f"  📊 {title}: только заголовок (или пусто), строки данных не удаляем.")
+        print(f"  📊 {title}: header only (or empty), no data rows to delete.")
         return 0
     last = len(values)
     ws.delete_rows(2, last)
-    print(f"  📊 {title}: удалены строки данных 2–{last} ({last - 1} строк).")
+    print(f"  📊 {title}: deleted data rows 2–{last} ({last - 1} rows).")
     return last - 1
 
 
@@ -69,7 +67,7 @@ def _delete_telegram_message(token: str, chat_id, message_id: int) -> bool:
 def delete_logged_telegram_messages(token: str, target_chat_id) -> int:
     path = TELEGRAM_SENT_IDS_PATH
     if not path.is_file():
-        print("  📱 Telegram: нет файла лога исходящих сообщений.")
+        print("  📱 Telegram: no outbound message log file.")
         return 0
     target = str(target_chat_id).strip()
     deleted = 0
@@ -92,12 +90,12 @@ def delete_logged_telegram_messages(token: str, target_chat_id) -> int:
             deleted += 1
         time.sleep(0.04)
     path.unlink(missing_ok=True)
-    print(f"  📱 Telegram: по логу удалено сообщений: {deleted}.")
+    print(f"  📱 Telegram: deleted from log: {deleted} messages.")
     return deleted
 
 
 def delete_from_pending_updates(token: str, target_chat_id) -> int:
-    """Удаляет сообщения, которые ещё висят в getUpdates (редко помогает для старых постов)."""
+    """Delete messages still in getUpdates queue (rarely helps for old posts)."""
     target = str(target_chat_id).strip()
     deleted = 0
     offset = 0
@@ -142,7 +140,7 @@ def delete_from_pending_updates(token: str, target_chat_id) -> int:
         if len(updates) < 100:
             break
     if deleted:
-        print(f"  📱 Telegram: из очереди getUpdates удалено сообщений: {deleted}.")
+        print(f"  📱 Telegram: deleted from getUpdates: {deleted} messages.")
     return deleted
 
 
@@ -152,7 +150,7 @@ def sweep_delete_messages(
     sweep_from: int,
     sweep_depth: int,
 ) -> int:
-    """Пробует deleteMessage от sweep_from вниз (канал только с постами бота)."""
+    """Try deleteMessage from sweep_from downward (bot-only channel)."""
     deleted = 0
     end_mid = sweep_from - sweep_depth
     mid = sweep_from
@@ -161,33 +159,33 @@ def sweep_delete_messages(
             deleted += 1
         mid -= 1
         time.sleep(0.035)
-    print(f"  📱 Telegram: sweep {sweep_from}…{end_mid + 1} — удалено (ok): {deleted}.")
+    print(f"  📱 Telegram: sweep {sweep_from}…{end_mid + 1} — deleted (ok): {deleted}.")
     return deleted
 
 
 def main_cli():
     load_dotenv()
-    parser = argparse.ArgumentParser(description="Сброс Sheets + Telegram, затем main.py")
-    parser.add_argument("--max-jobs", type=int, default=10, help="MAX_JOBS_TO_SCORE для прогона")
+    parser = argparse.ArgumentParser(description="Reset Sheets + Telegram, then run main.py")
+    parser.add_argument("--max-jobs", type=int, default=10, help="MAX_JOBS_TO_SCORE for the run")
     parser.add_argument(
         "--tg-sweep-from",
         type=int,
         default=None,
-        help="Верхний message_id в канале (из ссылки t.me/c/.../ID или из клиента)",
+        help="Top message_id in channel (from t.me/c/.../ID link)",
     )
     parser.add_argument(
         "--tg-sweep-depth",
         type=int,
         default=400,
-        help="Сколько id вниз от --tg-sweep-from пробовать удалить",
+        help="How many ids below --tg-sweep-from to try deleting",
     )
     args = parser.parse_args()
 
     if not SHEETS_ID or not Path(CREDS_FILE).is_file():
-        print("❌ Нет GOOGLE_SHEETS_ID или файла учётных данных Sheets.", file=sys.stderr)
+        print("❌ Missing GOOGLE_SHEETS_ID or Sheets credentials file.", file=sys.stderr)
         sys.exit(1)
 
-    print("\n🧹 Сброс состояния\n")
+    print("\n🧹 Reset state\n")
     tg_deleted = 0
     if TG_BOT_TOKEN and TG_CHAT_ID:
         tg_deleted += delete_logged_telegram_messages(TG_BOT_TOKEN, TG_CHAT_ID)
@@ -207,21 +205,20 @@ def main_cli():
             )
         else:
             print(
-                "  ℹ️  Bot API не отдаёт историю канала; без --tg-sweep-from старые посты "
-                "остаются (удалены только сообщения из лога и из очереди getUpdates, если были).\n"
-                "     Полный снос старых: вручную в Telegram или "
-                "`python reset_and_run.py --max-jobs 10 --tg-sweep-from <id> --tg-sweep-depth 500` "
-                "(id — из ссылки на сообщение в канале).",
+                "  ℹ️  Bot API does not return channel history; without --tg-sweep-from "
+                "older posts remain (only log/getUpdates deletions applied).\n"
+                "     Full purge: delete manually in Telegram or "
+                "`python reset_and_run.py --max-jobs 10 --tg-sweep-from <id> --tg-sweep-depth 500`",
             )
     else:
-        print("  ⚠️  TG_BOT_TOKEN / TG_CHAT_ID не заданы — пропуск очистки Telegram.")
+        print("  ⚠️  TG_BOT_TOKEN / TG_CHAT_ID not set — skipping Telegram cleanup.")
 
     clear_jobs_sheet()
 
     env = os.environ.copy()
     env["MAX_JOBS_TO_SCORE"] = str(max(1, args.max_jobs))
 
-    print(f"\n🚀 Запуск main.py (MAX_JOBS_TO_SCORE={env['MAX_JOBS_TO_SCORE']})…\n")
+    print(f"\n🚀 Running main.py (MAX_JOBS_TO_SCORE={env['MAX_JOBS_TO_SCORE']})…\n")
     subprocess.run(
         [sys.executable, "-u", str(Path(__file__).resolve().parent / "main.py")],
         env=env,

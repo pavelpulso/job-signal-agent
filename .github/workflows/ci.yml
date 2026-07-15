@@ -1,4 +1,4 @@
-# Быстрая проверка на push/PR: синтаксис и зависимости (без секретов и без сети).
+# Quick check on push/PR: syntax and dependencies (no secrets, no network).
 name: CI
 
 on:

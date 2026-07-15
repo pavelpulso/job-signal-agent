@@ -1,8 +1,10 @@
 """
-Job Hunter for Yana — Barcelona / Remote EU
-Sources: Adzuna + Remotive + JobSpy (гибко FETCH_* / JOBSPY_ONLY); режимы --fetch / --score
-Scoring: Groq (LLM)
-Output: Telegram + Google Sheets
+Job Signal Agent — hybrid AI job pipeline in Python.
+
+Fetch → pre-filter (regex) → score (Groq LLM) → Telegram + Google Sheets.
+Sources: JobSpy (LinkedIn, Indeed, …) + optional Adzuna / Remotive.
+Modes: full pipeline, or split `--fetch` / `--score`.
+Config: candidate profile, search queries, matching rules (see *.example.*).
 """
 
 import hashlib
@@ -41,7 +43,7 @@ TG_BOT_TOKEN   = os.getenv("TG_BOT_TOKEN")
 TG_CHAT_ID     = os.getenv("TG_CHAT_ID")
 SHEETS_ID      = os.getenv("GOOGLE_SHEETS_ID")
 CREDS_FILE     = os.getenv("GOOGLE_CREDS_FILE", "google_creds.json")
-YANA_PROFILE_PATH = Path(os.getenv("YANA_PROFILE_FILE", "yana_profile.txt"))
+PIPELINE_DISPLAY_NAME = (os.getenv("PIPELINE_DISPLAY_NAME") or "Job Signal Agent").strip()
 PROMPT_SNAPSHOTS_DIR = Path(os.getenv("PROMPT_SNAPSHOTS_DIR", "prompt_snapshots"))
 # Лимит ячейки Google Sheets ~50k символов; оставляем запас
 SHEETS_MAX_DESCRIPTION_CHARS = int(os.getenv("SHEETS_MAX_DESCRIPTION_CHARS", "49000"))
@@ -79,7 +81,9 @@ JOBSPY_RESULTS_WANTED = int(os.getenv("JOBSPY_RESULTS_WANTED", "12"))
 JOBSPY_HOURS_OLD = int(os.getenv("JOBSPY_HOURS_OLD", "168"))
 JOBSPY_MAX_QUERIES = max(1, int(os.getenv("JOBSPY_MAX_QUERIES", "6")))
 JOBSPY_PAUSE_SECONDS = float(os.getenv("JOBSPY_PAUSE_SECONDS", "4"))
-JOBSPY_LINKEDIN_FETCH_DESCRIPTION = os.getenv("JOBSPY_LINKEDIN_FETCH_DESCRIPTION", "false").lower() in (
+# Для LinkedIn без этого в scrape_jobs поле description часто пустое — лист JobDescriptions окажется пустым.
+# Отключить (быстрее, меньше запросов к LinkedIn): JOBSPY_LINKEDIN_FETCH_DESCRIPTION=false
+JOBSPY_LINKEDIN_FETCH_DESCRIPTION = os.getenv("JOBSPY_LINKEDIN_FETCH_DESCRIPTION", "true").lower() in (
     "1",
     "true",
     "yes",
@@ -107,6 +111,8 @@ FETCH_REMOTIVE = os.getenv("FETCH_REMOTIVE", "false").lower() in ("1", "true", "
 FETCH_JOBSPY = os.getenv("FETCH_JOBSPY", "true").lower() in ("1", "true", "yes")
 # Раздельный запуск: см. PIPELINE_MODE / --fetch / --score и PENDING_JOBS_PATH ниже
 PENDING_JOBS_PATH = Path(os.getenv("PENDING_JOBS_PATH", ".cache/pending_jobs.json"))
+# Локальный реестр всех фетчей (легковесная «база» в JSON): удобно для приоритезации и аудита источников.
+FETCHED_JOBS_STORE_PATH = Path(os.getenv("FETCHED_JOBS_STORE_PATH", ".cache/fetched_jobs_store.json"))
 
 
 def load_groq_api_keys():
@@ -193,34 +199,52 @@ LANGUAGE_REQUIREMENT_CUE_PATTERN = re.compile(
 )
 
 SHEET_HEADERS = [
-    "Ключ", "Дата", "Скор", "Вердикт", "Роль", "Компания",
-    "Локация", "Зарплата мин", "Зарплата макс",
-    "Плюсы", "Минусы", "Источник", "Ссылка",
+    "Key", "Date", "Score", "Verdict", "Role", "Company",
+    "Location", "Salary Min", "Salary Max",
+    "Pros", "Cons", "Source", "Link",
     "TG msg id",
 ]
-# Полные описания — отдельный лист (главный Jobs остаётся компактным)
 JOB_DESCRIPTIONS_SHEET_NAME = os.getenv("JOB_DESCRIPTIONS_SHEET_NAME", "JobDescriptions")
-DESCRIPTION_SHEET_HEADERS = ["Ключ", "Описание"]
-# Журнал прогона: одна строка на вакансию — статусы Telegram / Jobs / JobDescriptions (отладка и «что сработало»)
+DESCRIPTION_SHEET_HEADERS = ["Key", "Description"]
 PIPELINE_LOG_SHEET_NAME = os.getenv("PIPELINE_LOG_SHEET_NAME", "PipelineLog")
 PIPELINE_LOG_HEADERS = [
-    "Время",
-    "Ключ",
-    "Источник",
-    "Роль",
-    "Компания",
-    "Локация",
-    "Скор",
-    "Вердикт",
-    "Ссылка",
+    "Time",
+    "Key",
+    "Source",
+    "Role",
+    "Company",
+    "Location",
+    "Score",
+    "Verdict",
+    "Link",
     "TG msg id",
     "Telegram",
-    "Лист Jobs",
-    "Лист описаний",
-    "Примечание",
+    "Jobs sheet",
+    "Descriptions sheet",
+    "Note",
 ]
 
-SCORING_SYSTEM_PROMPT = """
+GENERIC_SCORING_SYSTEM_PROMPT = """
+You are a deterministic recruiting match evaluator.
+
+Return ONLY one valid JSON object. No markdown, no comments, no text outside JSON.
+The user prompt language and job description language may vary; write JSON string values in the language requested in the user prompt.
+
+Evaluation order:
+1. Check hard blockers first. Hard blockers must dominate role/title similarity.
+2. Then evaluate location/work authorization, role fit, language fit, sales intensity, industry context, seniority, and salary.
+3. Use only facts explicitly present in the job text. Unknown salary, format, or language is neutral.
+4. Apply location, language, seniority, and industry preferences from the candidate profile and matching rules file.
+
+Scoring anchors:
+- 9-10: excellent fit with no blockers; strong role fit, location/remote fit, languages fit, and realistic requirements.
+- 7-8: good fit with only moderate risks.
+- 5-6: possible but has clear concerns or partial mismatch.
+- 3-4: weak fit or one severe non-language mismatch.
+- 1-2: hard blocker or clearly unsuitable.
+""".strip()
+
+LEGACY_SCORING_SYSTEM_PROMPT = """
 You are a deterministic recruiting match evaluator.
 
 Return ONLY one valid JSON object. No markdown, no comments, no text outside JSON.
@@ -239,7 +263,14 @@ Hard blockers:
 - If the job requires Spanish native/C1, score no higher than 4 because the candidate has Spanish B2.
 - Profile may note strong spoken/operational fluency alongside B2; still treat as not native/C1 for roles that explicitly need native-level written voice, legal/medical marcom ownership, or ultra-dense specialist terminology at speed.
 - If the job requires Catalan native/C1/fluent, score no higher than 4; basic/optional Catalan is acceptable.
-- If the location is clearly outside Spain and not Remote EU, score no higher than 4, except fully remote roles where Ukrainian (or Russian) is the primary working language per candidate profile — those can score normally if otherwise a fit.
+- Location (hard):
+  (A) Hybrid or on-site: ONLY if the workplace is in the Barcelona metropolitan area / Catalonia commute zone.
+      Hybrid or on-site anchored in another city (Madrid, Valencia, Málaga, Bilbao, Sevilla, etc.) — score no higher than 2.
+  (B) Remote: ONLY if the role is remote for EU, EEA, Spain-as-remote, or Ukraine (WFH, distributed, "remote EU", "work from anywhere in Europe", Ukrainian/Russian-speaking remote team per profile).
+      Generic "remote" tied to US-only, India/Philippines/LATAM hubs, or other non-EU/non-Ukraine anchors without EU/UA scope — score no higher than 2.
+  (C) Vague Spain on-site with no Barcelona and no acceptable remote — score no higher than 2.
+- If the location is clearly outside EU/EEA/Ukraine-remote scope and not covered by (A), score no higher than 3.
+- Exception: fully remote roles where Ukrainian or Russian is the primary working language per candidate profile may score normally if otherwise a fit within EU/UA remote scope.
 - If the job is mostly SDR/BDR/hunter/new-business cold sales, score no higher than 5.
 
 Scoring anchors:
@@ -251,37 +282,97 @@ Scoring anchors:
 """.strip()
 
 
-def load_yana_profile_text():
-    if not YANA_PROFILE_PATH.is_file():
+def _resolve_candidate_profile_path() -> Path:
+    explicit = (os.getenv("CANDIDATE_PROFILE_FILE") or "").strip()
+    if explicit:
+        return Path(explicit)
+    if Path("candidate_profile.txt").is_file():
+        return Path("candidate_profile.txt")
+    return Path("candidate_profile.txt")
+
+
+CANDIDATE_PROFILE_PATH = _resolve_candidate_profile_path()
+
+
+def load_candidate_profile_text():
+    if not CANDIDATE_PROFILE_PATH.is_file():
         raise FileNotFoundError(
-            f"Нет файла профиля {YANA_PROFILE_PATH.resolve()} — создай его (UTF-8) "
-            "или задай YANA_PROFILE_FILE в .env"
+            f"Missing candidate profile: {CANDIDATE_PROFILE_PATH.resolve()}\n"
+            "Copy candidate_profile.example.txt → candidate_profile.txt (or set CANDIDATE_PROFILE_FILE in .env)."
         )
-    text = YANA_PROFILE_PATH.read_text(encoding="utf-8").strip()
+    text = CANDIDATE_PROFILE_PATH.read_text(encoding="utf-8").strip()
     if not text:
-        raise ValueError(f"Файл профиля пуст: {YANA_PROFILE_PATH}")
+        raise ValueError(f"Candidate profile is empty: {CANDIDATE_PROFILE_PATH}")
     return text
 
 
-YANA_PROFILE = load_yana_profile_text()
+def _legacy_ru_scoring_enabled() -> bool:
+    return os.getenv("LEGACY_RU_SCORING", "").lower() in ("1", "true", "yes")
+
+
+def load_scoring_system_prompt() -> str:
+    candidates: list[Path] = []
+    env_path = (os.getenv("MATCHING_RULES_FILE") or "").strip()
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.extend([Path("matching_rules.txt"), Path("matching_rules.example.txt")])
+    for path in candidates:
+        if path.is_file():
+            custom = path.read_text(encoding="utf-8").strip()
+            if custom:
+                return custom
+    if _legacy_ru_scoring_enabled():
+        return LEGACY_SCORING_SYSTEM_PROMPT
+    return GENERIC_SCORING_SYSTEM_PROMPT
+
+
+SCORING_SYSTEM_PROMPT = load_scoring_system_prompt()
+CANDIDATE_PROFILE = load_candidate_profile_text()
 
 
 class GroqRateLimitError(Exception):
     pass
 
-# Порядок = приоритет при сборе (в т.ч. JobSpy): сначала целевые client-facing / AM, потом офис/ассистенты;
-# «Quality Assurance» в конце — в объявлениях часто софтверный QA, а не процессный QA из профиля Яны.
-SEARCH_QUERIES = [
+DEFAULT_SEARCH_QUERIES = [
     {"what": "Customer Success Manager", "where": "Barcelona"},
-    {"what": "Customer Success Spanish", "where": "Spain"},
-    {"what": "Key Account Manager", "where": "Spain"},
+    {"what": "Customer Success", "where": "Barcelona"},
+    {"what": "Key Account Manager", "where": "Barcelona"},
     {"what": "Account Manager", "where": "Barcelona"},
-    {"what": "Field Application Specialist", "where": "Spain"},
+    {"what": "Field Application Specialist", "where": "Barcelona"},
     {"what": "Office Manager", "where": "Barcelona"},
-    {"what": "Executive Assistant", "where": "Spain"},
+    {"what": "Executive Assistant", "where": "Barcelona"},
     {"what": "Personal Assistant", "where": "Barcelona"},
-    {"what": "Quality Assurance", "where": "Spain"},
+    {"what": "Quality Assurance Coordinator", "where": "Barcelona"},
+    {"what": "Client Success Manager", "where": "Barcelona"},
+    {"what": "Customer Success Specialist", "where": "Barcelona"},
+    {"what": "Office Administrator", "where": "Barcelona"},
+    {"what": "Customer Success Manager remote", "location_override": "European Union"},
+    {"what": "Account Manager remote", "location_override": "European Union"},
+    {"what": "Customer Success remote", "location_override": "Ukraine"},
 ]
+
+
+def load_search_queries() -> list[dict]:
+    candidates: list[Path] = []
+    env_path = (os.getenv("SEARCH_QUERIES_FILE") or "").strip()
+    if env_path:
+        candidates.append(Path(env_path))
+    candidates.extend([Path("search_queries.json"), Path("search_queries.example.json")])
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            print(f"  ⚠️  Search queries file {path}: {e}", flush=True)
+            continue
+        if isinstance(data, list) and data:
+            print(f"  📋 Search queries loaded from {path}", flush=True)
+            return data
+    return list(DEFAULT_SEARCH_QUERIES)
+
+
+SEARCH_QUERIES = load_search_queries()
 
 REMOTIVE_TITLE_KEYWORDS = (
     "account manager",
@@ -645,7 +736,7 @@ def _jobspy_row_to_job(row) -> dict:
 def assemble_jobs():
     """Собрать вакансии из включённых источников (учитывают JOBSPY_ONLY и FETCH_*)."""
     if JOBSPY_ONLY:
-        print("  ℹ️  Источники: только JobSpy (JOBSPY_ONLY=true), Adzuna и Remotive пропущены.", flush=True)
+        print("  ℹ️  Sources: JobSpy only (JOBSPY_ONLY=true), Adzuna and Remotive skipped.", flush=True)
         return fetch_jobspy(force=True)
 
     chunks: list = []
@@ -654,7 +745,7 @@ def assemble_jobs():
             chunks.extend(fetch_adzuna())
         else:
             print(
-                "  ⚠️  Adzuna: FETCH_ADZUNA=true, но нет ADZUNA_APP_ID / ADZUNA_API_KEY — пропуск.",
+                "  ⚠️  Adzuna: FETCH_ADZUNA=true but missing ADZUNA_APP_ID / ADZUNA_API_KEY — skip.",
                 flush=True,
             )
     if FETCH_REMOTIVE:
@@ -663,8 +754,8 @@ def assemble_jobs():
         chunks.extend(fetch_jobspy())
     if not chunks:
         print(
-            "  ⚠️  Ни один источник не вернул вакансии (или все FETCH_* выключены). "
-            "Проверь FETCH_JOBSPY / JOBSPY_SITES / python-jobspy.",
+            "  ⚠️  No jobs returned (or all FETCH_* disabled). "
+            "Check FETCH_JOBSPY / JOBSPY_SITES / python-jobspy.",
             flush=True,
         )
     return chunks
@@ -673,17 +764,17 @@ def assemble_jobs():
 def fetch_jobspy(*, force: bool = False):
     """Indeed / LinkedIn / Google Jobs и др. через библиотеку JobSpy."""
     if not force and not JOBSPY_ENABLED:
-        print("📡 JobSpy: выключен (JOBSPY_ENABLED=false).", flush=True)
+        print("📡 JobSpy: disabled (JOBSPY_ENABLED=false).", flush=True)
         return []
     if not JOBSPY_SITE_LIST:
-        print("📡 JobSpy: пустой JOBSPY_SITES — пропуск.", flush=True)
+        print("📡 JobSpy: empty JOBSPY_SITES — skip.", flush=True)
         return []
 
     try:
         from jobspy import scrape_jobs
     except ImportError:
         print(
-            "  ⚠️  JobSpy: нет пакета python-jobspy. Установи: pip install -U python-jobspy",
+            "  ⚠️  JobSpy: python-jobspy not installed. Run: pip install -U python-jobspy",
             flush=True,
         )
         return []
@@ -695,8 +786,11 @@ def fetch_jobspy(*, force: bool = False):
 
     for spec in queries:
         what = spec["what"]
-        where = spec["where"]
-        loc = f"{where}, Spain" if where.lower() not in ("spain", "españa") else "Spain"
+        if spec.get("location_override"):
+            loc = str(spec["location_override"]).strip()
+        else:
+            where = spec["where"]
+            loc = f"{where}, Spain" if where.lower() not in ("spain", "españa") else "Spain"
 
         site_names = list(JOBSPY_SITE_LIST)
         if "google" in site_names and not JOBSPY_GOOGLE_SEARCH_TERM:
@@ -777,6 +871,19 @@ def fetch_jobspy(*, force: bool = False):
         time.sleep(JOBSPY_PAUSE_SECONDS)
 
     print(f"  ✅ JobSpy: {len(jobs)} jobs fetched")
+    li_empty = sum(
+        1
+        for j in jobs
+        if str(j.get("source", "")).startswith("JobSpy:linkedin")
+        and not (str(j.get("description") or "").strip())
+    )
+    if li_empty:
+        print(
+            f"  ℹ️  JobSpy: {li_empty} вакансий LinkedIn без поля description. "
+            f"Частая причина — кеш в {JOBSPY_CACHE_DIR} со scrape без linkedin_fetch_description: "
+            f"очисти каталог или подожди TTL ({JOBSPY_CACHE_TTL_SECONDS}s).",
+            flush=True,
+        )
     return jobs
 
 
@@ -862,6 +969,137 @@ def filter_language_mismatches(jobs):
         print("  🚫 Filtered by unsupported languages: 0 jobs")
 
     return filtered_jobs, removed
+
+
+# География: hybrid/onsite — только Barcelona metro; remote — только EU / Ukraine-контекст (см. job_geo_accepts).
+_GEO_DESC_PREVIEW_CHARS = 8000
+_LOCATION_BARCELONA_RE = re.compile(
+    r"\b(barcelona|catalonia|catalunya|metropolitan\s+barcelona|"
+    r"l\s*'?\s*hospitalet|hospitalet\s+de\s+llobregat|badalona|"
+    r"sant\s*cugat|terrassa|sabadell|castelldefels|esplugues|gav[aà]|cornell[aà]|"
+    r"el\s*prat|viladecans|montgat|montcada)\b",
+    re.I,
+)
+_HYBRID_RE = re.compile(r"\bhybrid\b", re.I)
+_WFH_REMOTE_SIGNAL_RE = re.compile(
+    r"\b("
+    r"fully\s*remote|100\s*%?\s*remote|remote[-\s]first|remote[-\s]only|remote\s+role|"
+    r"work\s*from\s*home|wfh|teletrabajo|teletraball|telework|home[-\s]based|"
+    r"distributed\s+team|work\s*from\s*anywhere|anywhere\s+in\s+(the\s+)?(eu|eea|europe|iberia)|"
+    r"remote\s*\(?\s*spain|remote\s*\(?\s*europe|remote\s*\(?\s*eu|remote\s+within\s+eu|"
+    r"based\s+anywhere\s+in\s+eu|eu[-\s]wide\s+remote|location\s*type\s*:\s*remote"
+    r")\b",
+    re.I,
+)
+_EU_UA_REMOTE_SCOPE_RE = re.compile(
+    r"\b("
+    r"european\s+union|\beu\b|\beea\b|europe|european|iberia|spain|españa|schengen|emea|"
+    r"ukraine|україн|ukrainian|united\s+kingdom|\buk\b|ireland|germany|france|poland|"
+    r"netherlands|belgium|portugal|italy|sweden|norway|denmark|finland|austria|czech|"
+    r"work\s*from\s*anywhere|anywhere\s+in\s+(the\s*)?(eu|eea|europe)|"
+    r"remote\s*\(?\s*(eu|europe|eea|spain|ukraine|iberia)\)?|within\s+(the\s+)?(eu|eea)"
+    r")\b",
+    re.I,
+)
+_OTHER_ES_OFFICE_CITY_RE = re.compile(
+    r"\b(madrid|valencia|málaga|malaga|bilbao|sevilla|seville|zaragoza|palma|"
+    r"murcia|alicante|granada|vigo|san\s+sebastián|donostia|pamplona|oviedo|salamanca|toledo|"
+    r"burgos|logroño|santander|tarragona|lleida|girona|cordoba|córdoba)\b",
+    re.I,
+)
+_BAD_REMOTE_HUB_RE = re.compile(
+    r"\b("
+    r"india|pakistan|bangladesh|philippines|vietnam|china(?!\s+europe)|"
+    r"mexico|brazil|argentina|colombia|south\s+africa|nigeria|kenya|indonesia|thailand"
+    r")\b",
+    re.I,
+)
+_LOCATION_US_ONLY_REMOTE_RE = re.compile(
+    r"\b(us[-\s]only|usa\s+only|united\s+states\s+only|must\s+be\s+in\s+the\s+us|"
+    r"contiguous\s+us|us\s+time\s+zones?|americas[-\s]only|latam[-\s]only)\b",
+    re.I,
+)
+
+
+def _job_geo_text_blob(job: dict) -> str:
+    desc = str(job.get("description") or "")[:_GEO_DESC_PREVIEW_CHARS]
+    return "\n".join(
+        [
+            str(job.get("title") or ""),
+            str(job.get("location") or ""),
+            desc,
+        ]
+    )
+
+
+def job_geo_accepts(job: dict) -> bool:
+    """
+    Hybrid / on-site — только Barcelona metro.
+    Remote — только при явном EU / EEA / Spain-remote / Ukraine-контексте (и без US-only / офшорных хабов).
+    """
+    blob = _job_geo_text_blob(job)
+    if not blob.strip():
+        return False
+    if _LOCATION_US_ONLY_REMOTE_RE.search(blob):
+        return False
+
+    if _LOCATION_BARCELONA_RE.search(blob):
+        return True
+
+    if _HYBRID_RE.search(blob):
+        return False
+
+    if not _WFH_REMOTE_SIGNAL_RE.search(blob):
+        return False
+
+    if _BAD_REMOTE_HUB_RE.search(blob):
+        return False
+
+    if _EU_UA_REMOTE_SCOPE_RE.search(blob):
+        return True
+
+    if _OTHER_ES_OFFICE_CITY_RE.search(blob):
+        return False
+
+    return False
+
+
+def apply_location_policy_cap(job: dict, parsed: dict) -> dict:
+    """Если модель завысила скор, а география не проходит правила — жёсткий потолок."""
+    if job_geo_accepts(job):
+        return parsed
+    out = dict(parsed)
+    cap = 2
+    if int(out.get("score") or 0) > cap:
+        out["score"] = cap
+        cons = list(out.get("cons") or [])
+        note = (
+            "Location: requires Barcelona metro office/hybrid or remote EU/Ukraine — "
+            "job does not fit."
+        )
+        if note not in cons:
+            cons.append(note)
+        out["cons"] = cons[:8]
+    return out
+
+
+def filter_geo_barcelona_or_remote(jobs: list) -> tuple[list, list]:
+    kept, removed = [], []
+    for job in jobs:
+        if job_geo_accepts(job):
+            kept.append(job)
+        else:
+            removed.append(job)
+    if removed:
+        print(f"  🌍 Filtered by location (not Barcelona / not remote EU·UA): {len(removed)} jobs")
+        for job in removed[:10]:
+            loc = (job.get("location") or "").strip() or "—"
+            print(f"     - {job.get('title')} @ {job.get('company')} ({loc})")
+        if len(removed) > 10:
+            print(f"     ... and {len(removed) - 10} more")
+    else:
+        print("  🌍 Filtered by location (Barcelona / remote EU·UA): 0 jobs")
+    return kept, removed
 
 
 def normalize_url(url):
@@ -989,21 +1227,26 @@ def _groq_post_chat_completions(api_key, payload):
     return r
 
 
-def build_score_prompt(job, yana_profile: str) -> str:
+def _uses_ru_score_prompt() -> bool:
+    return _legacy_ru_scoring_enabled()
+
+
+def build_score_prompt(job, candidate_profile: str) -> str:
     salary_str = ""
     if job["salary_min"] and job["salary_max"]:
         salary_str = f"€{int(job['salary_min'])}–{int(job['salary_max'])}/year"
     elif job["salary_min"]:
-        salary_str = f"от €{int(job['salary_min'])}/year"
+        salary_str = f"from €{int(job['salary_min'])}/year" if not _uses_ru_score_prompt() else f"от €{int(job['salary_min'])}/year"
 
-    return f"""
-Задача: оценить, насколько вакансия подходит кандидату Яне.
+    if _uses_ru_score_prompt():
+        return f"""
+Задача: оценить, насколько вакансия подходит кандидату по профилю ниже.
 
 Важное правило: сначала проверь стоп-факторы. Хорошее совпадение по названию роли
 не компенсирует неподходящий язык, локацию или чистый cold-sales профиль.
 
 === ПРОФИЛЬ КАНДИДАТА ===
-{yana_profile}
+{candidate_profile}
 
 === ВАКАНСИЯ ===
 Название: {job['title']}
@@ -1014,12 +1257,11 @@ def build_score_prompt(job, yana_profile: str) -> str:
 
 === ИНСТРУКЦИЯ ===
 Порядок анализа:
-1. Языки: есть ли требование или приоритет языка вне EN/ES/Catalan/RU/UA.
-2. Локация: Spain / Barcelona / Remote EU подходят; явно вне Spain без Remote EU — большой минус.
-3. Роль и задачи: клиентский успех, аккаунт-менеджмент existing clients, офис/админ/EA/PA, field/product/clinical specialist.
-4. Продажи: farming/renewals/upsell existing clients ок; SDR/BDR/hunter/new business cold sales — сильный минус.
-5. Индустрия: medtech/healthcare/lab — бонус; не-medtech не штрафуй само по себе.
-6. Seniority и зарплата: 7+ лет узкой специализации или зарплата ниже 25K — минус, если явно указано.
+1. Языки: есть ли требование или приоритет языка вне допустимого набора из профиля.
+2. Локация: hybrid и офис — по правилам system prompt; remote — только допустимый EU/UA контекст.
+3. Роль и задачи: CS, AM existing clients, офис/админ/EA/PA, field/product specialist — по профилю.
+4. Продажи: farming/renewals ок; SDR/BDR/hunter/new business cold sales — сильный минус.
+5. Индустрия и seniority: по профилю; неизвестная зарплата — нейтрально.
 
 Верни JSON строго в этой схеме:
 {{
@@ -1030,6 +1272,40 @@ def build_score_prompt(job, yana_profile: str) -> str:
 }}
 
 Если есть стоп-фактор по языку, обязательно укажи его в verdict и cons.
+"""
+
+    return f"""
+Task: score how well this job matches the candidate profile below.
+
+Important: check hard blockers first. A good title match does NOT compensate for wrong language, location, or pure cold-sales roles.
+
+=== CANDIDATE PROFILE ===
+{candidate_profile}
+
+=== JOB ===
+Title: {job['title']}
+Company: {job['company']}
+Location: {job['location']}
+Salary: {salary_str or 'not specified'}
+Description: {job['description']}
+
+=== INSTRUCTIONS ===
+Analysis order:
+1. Languages: required or prioritized languages outside the profile's acceptable set.
+2. Location: apply rules from the system prompt and profile (hybrid/on-site vs remote scope).
+3. Role fit: account management, customer success, operations, admin/EA — per profile preferences.
+4. Sales intensity: farming/renewals OK; SDR/BDR/cold outbound — strong minus.
+5. Industry and seniority: per profile; unknown salary is neutral.
+
+Return JSON strictly in this schema:
+{{
+  "score": 1,
+  "verdict": "Short summary: strong fit / consider / pass and why",
+  "pros": ["1-3 factual pros from the job text"],
+  "cons": ["1-4 factual risks or blockers from the job text"]
+}}
+
+If there is a language blocker, mention it in verdict and cons.
 """
 
 
@@ -1058,7 +1334,7 @@ def save_scoring_artifact(job, user_prompt: str, raw_content: str, parsed: dict)
             f"company: {job.get('company')}\n"
             f"url: {job.get('url')}\n"
             f"source: {job.get('source')}\n"
-            f"profile_file: {YANA_PROFILE_PATH}\n"
+            f"profile_file: {CANDIDATE_PROFILE_PATH}\n"
             f"groq_model: {GROQ_MODEL}\n"
             f"exported_at: {now}\n\n"
             f"=== SYSTEM MESSAGE ===\n{SCORING_SYSTEM_PROMPT}\n\n"
@@ -1082,7 +1358,7 @@ def normalize_sheet_description_text(desc: str) -> str:
         return text
     return (
         text[:SHEETS_MAX_DESCRIPTION_CHARS]
-        + "\n…[обрезано: лимит ячейки Google Sheets; полный текст в prompt_snapshots]"
+        + "\n…[truncated: Google Sheets cell limit; full text in prompt_snapshots]"
     )
 
 
@@ -1091,7 +1367,7 @@ def score_job(job):
         print("  ⚠️  Не заданы GROQ_API_KEY или GROQ_API_KEYS в .env", flush=True)
         return None, ""
 
-    user_prompt = build_score_prompt(job, YANA_PROFILE)
+    user_prompt = build_score_prompt(job, CANDIDATE_PROFILE)
 
     # True только если был 429 с огромным Retry-After (дневной лимит / жёсткий throttle)
     groq_daily_limit_hit = False
@@ -1163,6 +1439,7 @@ def score_job(job):
                 if parsed is None:
                     raise ValueError(f"Не удалось разобрать JSON: {content[:240]!r}…")
                 parsed = normalize_scoring(parsed)
+                parsed = apply_location_policy_cap(job, parsed)
                 artifact_path = save_scoring_artifact(job, user_prompt, content, parsed)
                 return parsed, (artifact_path or "")
 
@@ -1191,6 +1468,32 @@ def score_job(job):
 # ──────────────────────────────────────────
 # 5. SEND TO TELEGRAM
 # ──────────────────────────────────────────
+
+
+def _telegram_posted_date_line(job: dict) -> str:
+    """Строка с датой публикации от источника (JobSpy date_posted → job['created']), только если есть значение."""
+    raw = job.get("created")
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s or s.lower() in ("nan", "none"):
+        return ""
+    pretty: str | None = None
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s)
+    if m:
+        y, mo, d = m.group(1), m.group(2), m.group(3)
+        pretty = f"{d}.{mo}.{y}"
+    else:
+        try:
+            iso = s.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(iso)
+            pretty = dt.strftime("%d.%m.%Y")
+        except ValueError:
+            pretty = None
+    label = "📅 Posted"
+    if pretty is not None:
+        return f"\n{label}: {html_escape(pretty, quote=False)}"
+    return f"\n{label}: {html_escape(s, quote=False)}"
 
 
 def _append_telegram_sent_log(chat_id, message_id):
@@ -1225,9 +1528,9 @@ def send_telegram(job, scoring) -> tuple[str, str]:
 
     salary_str = ""
     if job["salary_min"] and job["salary_max"]:
-        salary_str = f"\n💰 €{int(job['salary_min'])}–{int(job['salary_max'])}/год"
+        salary_str = f"\n💰 €{int(job['salary_min'])}–{int(job['salary_max'])}/year"
     elif job["salary_min"]:
-        salary_str = f"\n💰 от €{int(job['salary_min'])}/год"
+        salary_str = f"\n💰 from €{int(job['salary_min'])}/year"
 
     title = h(job["title"])
     company = h(job["company"])
@@ -1239,17 +1542,20 @@ def send_telegram(job, scoring) -> tuple[str, str]:
     pros = "\n".join(f"  ✅ {h(p)}" for p in scoring.get("pros") or [])
     cons = "\n".join(f"  ❌ {h(c)}" for c in scoring.get("cons") or [])
 
+    posted_line = _telegram_posted_date_line(job)
+
     link_line = (
-        f'🔗 <a href="{safe_href}">Открыть вакансию</a>\n\n'
+        f'🔗 <a href="{safe_href}">Open job</a>\n\n'
         if safe_href
-        else "🔗 (нет ссылки)\n\n"
+        else "🔗 (no link)\n\n"
     )
     text = (
-        f"<b>Скор: {score}/10</b> {stars}\n"
+        f"<b>Score: {score}/10</b> {stars}\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
         f"<b>{title}</b>\n"
         f"🏢 {company}\n"
         f"📍 {location}"
+        f"{posted_line}"
         f"{salary_str}\n"
         f"{link_line}"
         f"<i>{verdict}</i>\n"
@@ -1300,22 +1606,24 @@ def send_telegram_header(
     sent,
     *,
     score_run_cap=None,
+    geo_filtered_count=0,
 ):
     if not TG_BOT_TOKEN or not TG_CHAT_ID:
         return
     text = (
-        f"<b>Поиск вакансий для Яны</b>\n"
+        f"<b>{html_escape(PIPELINE_DISPLAY_NAME, quote=False)}</b>\n"
         f"━━━━━━━━━━━━━━━━━━━\n"
-        f"📊 Найдено: <b>{total}</b> вакансий\n"
-        f"🚫 Отфильтровано по языкам: <b>{language_filtered_count}</b> вакансий\n"
-        f"🆕 Новых в очереди: <b>{new_count}</b> вакансий\n"
-        f"✅ Обработано: <b>{processed_count}</b> вакансий\n"
-        f"⏸️ Не обработано из-за ошибок: <b>{failed_count}</b> вакансий\n"
-        f"⭐ Скор ≥{MIN_SCORE}: <b>{sent}</b> вакансий\n"
+        f"📊 Found: <b>{total}</b> jobs\n"
+        f"🌍 Not target geo (Barcelona / remote EU·UA): <b>{geo_filtered_count}</b> filtered\n"
+        f"🚫 Filtered by language: <b>{language_filtered_count}</b> jobs\n"
+        f"🆕 New in queue: <b>{new_count}</b> jobs\n"
+        f"✅ Processed: <b>{processed_count}</b> jobs\n"
+        f"⏸️ Failed/skipped: <b>{failed_count}</b> jobs\n"
+        f"⭐ Score ≥{MIN_SCORE}: <b>{sent}</b> jobs\n"
         f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M')}"
     )
     if score_run_cap:
-        text += f"\n🧪 <b>Тест:</b> скоринг не более <b>{score_run_cap}</b> новых вакансий за запуск"
+        text += f"\n🧪 <b>Test run:</b> scoring capped at <b>{score_run_cap}</b> new jobs"
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage",
@@ -1453,8 +1761,8 @@ def ensure_description_sheet_headers(ws):
 def apply_descriptions_sheet_layout(ws, headers: list[str]) -> None:
     """CLIP / ширина колонки для длинного «Описание» на листе JobDescriptions."""
     try:
-        if "Описание" in headers and SHEET_DESCRIPTION_TEXT_CLIP:
-            c = headers.index("Описание") + 1
+        if "Description" in headers and SHEET_DESCRIPTION_TEXT_CLIP:
+            c = headers.index("Description") + 1
             last_row = max(2, SHEET_DESCRIPTION_CLIP_LAST_ROW)
             top = rowcol_to_a1(2, c)
             bottom = rowcol_to_a1(last_row, c)
@@ -1463,8 +1771,8 @@ def apply_descriptions_sheet_layout(ws, headers: list[str]) -> None:
                 {"verticalAlignment": "TOP", "wrapStrategy": "CLIP"},
             )
         requests = []
-        if "Описание" in headers and SHEET_DESCRIPTION_COLUMN_WIDTH_PX:
-            ci = headers.index("Описание")
+        if "Description" in headers and SHEET_DESCRIPTION_COLUMN_WIDTH_PX:
+            ci = headers.index("Description")
             requests.append(
                 {
                     "updateDimensionProperties": {
@@ -1524,15 +1832,16 @@ def ensure_sheet_headers(ws):
         return SHEET_HEADERS
 
     # Легаси: промпты не храним в таблице — только в prompt_snapshots/*.txt
-    for legacy_col in ("Файл промпта", "Промпт"):
+    for legacy_col in ("Prompt file", "Prompt", "Файл промпта", "Промпт"):
         while legacy_col in headers:
             col_idx = headers.index(legacy_col) + 1
             ws.delete_columns(col_idx, col_idx)
             headers = ws.row_values(1)
 
     # Описания перенесены на лист JobDescriptions
-    while "Описание" in headers:
-        col_idx = headers.index("Описание") + 1
+    while "Description" in headers or "Описание" in headers:
+        col_name = "Description" if "Description" in headers else "Описание"
+        col_idx = headers.index(col_name) + 1
         ws.delete_columns(col_idx, col_idx)
         headers = ws.row_values(1)
 
@@ -1547,11 +1856,18 @@ def ensure_sheet_headers(ws):
     return headers
 
 
+def _header_index(headers: list[str], names: list[str]):
+    for name in names:
+        if name in headers:
+            return headers.index(name)
+    return None
+
+
 def load_seen_job_keys(ws, headers):
     seen = set()
     values = ws.get_all_values()
-    key_index = headers.index("Ключ") if "Ключ" in headers else None
-    url_index = headers.index("Ссылка") if "Ссылка" in headers else None
+    key_index = _header_index(headers, ["Key", "Ключ"])
+    url_index = _header_index(headers, ["Link", "Ссылка"])
 
     for row in values[1:]:
         if key_index is not None and key_index < len(row) and row[key_index].strip():
@@ -1581,10 +1897,18 @@ def filter_new_jobs(jobs, seen_jobs):
     return new_jobs
 
 
+def _sheet_column_range_a1(ncols: int) -> str:
+    """Диапазон колонок A…ZZ для append (без номера строки)."""
+    end_cell = rowcol_to_a1(1, max(ncols, 1))
+    col_letters = re.sub(r"\d+$", "", end_cell)
+    return f"A:{col_letters}"
+
+
 def append_sheet_row(ws, headers: list[str], row_values: list):
     """
-    Append с явным table_range: иначе Sheets API часто режет строку до ширины
-    старой «таблицы» (например 13 колонок), и новые поля не попадают в строку.
+    Append в конец данных. Явный table_range по колонкам A…N — чтобы не резало ширину
+    строки; при этом НЕ вызываем get_all_values() (на JobDescriptions с длинным текстом
+    это подвисало на минуты на каждую вакансию).
     """
     ncols = len(headers)
     if len(row_values) < ncols:
@@ -1592,9 +1916,8 @@ def append_sheet_row(ws, headers: list[str], row_values: list):
     elif len(row_values) > ncols:
         row_values = row_values[:ncols]
 
-    nrow = max(len(ws.get_all_values()), 1)
-    bottom_a1 = rowcol_to_a1(nrow, ncols)
-    ws.append_row(row_values, table_range=f"A1:{bottom_a1}")
+    table_range = _sheet_column_range_a1(ncols)
+    ws.append_row(row_values, table_range=table_range)
 
 
 def write_to_sheets(
@@ -1614,19 +1937,19 @@ def write_to_sheets(
     salary_max = int(job["salary_max"]) if job["salary_max"] else ""
 
     row_data = {
-        "Ключ": build_job_key(job),
-        "Дата": datetime.now().strftime("%d.%m.%Y %H:%M"),
-        "Скор": scoring.get("score", 0),
-        "Вердикт": scoring.get("verdict", ""),
-        "Роль": job["title"],
-        "Компания": job["company"],
-        "Локация": job["location"],
-        "Зарплата мин": salary_min,
-        "Зарплата макс": salary_max,
-        "Плюсы": " | ".join(scoring.get("pros", [])),
-        "Минусы": " | ".join(scoring.get("cons", [])),
-        "Источник": job["source"],
-        "Ссылка": job["url"],
+        "Key": build_job_key(job),
+        "Date": datetime.now().strftime("%d.%m.%Y %H:%M"),
+        "Score": scoring.get("score", 0),
+        "Verdict": scoring.get("verdict", ""),
+        "Role": job["title"],
+        "Company": job["company"],
+        "Location": job["location"],
+        "Salary Min": salary_min,
+        "Salary Max": salary_max,
+        "Pros": " | ".join(scoring.get("pros", [])),
+        "Cons": " | ".join(scoring.get("cons", [])),
+        "Source": job["source"],
+        "Link": job["url"],
         "TG msg id": tg_message_id or "",
     }
 
@@ -1639,8 +1962,8 @@ def write_to_sheets(
         print(f"  ⚠️  Google Sheets (Jobs): {e}", flush=True)
 
     desc_row = {
-        "Ключ": build_job_key(job),
-        "Описание": normalize_sheet_description_text(job.get("description") or ""),
+        "Key": build_job_key(job),
+        "Description": normalize_sheet_description_text(job.get("description") or ""),
     }
     try:
         append_sheet_row(
@@ -1670,20 +1993,20 @@ def append_pipeline_log_row(
     if ws_log is None or not log_headers:
         return
     row_data = {
-        "Время": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
-        "Ключ": build_job_key(job),
-        "Источник": job.get("source", ""),
-        "Роль": job.get("title", ""),
-        "Компания": job.get("company", ""),
-        "Локация": job.get("location", ""),
-        "Скор": scoring.get("score", ""),
-        "Вердикт": scoring.get("verdict", ""),
-        "Ссылка": job.get("url", ""),
+        "Time": datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
+        "Key": build_job_key(job),
+        "Source": job.get("source", ""),
+        "Role": job.get("title", ""),
+        "Company": job.get("company", ""),
+        "Location": job.get("location", ""),
+        "Score": scoring.get("score", ""),
+        "Verdict": scoring.get("verdict", ""),
+        "Link": job.get("url", ""),
         "TG msg id": tg_message_id or "",
         "Telegram": telegram_status,
-        "Лист Jobs": sheets_jobs,
-        "Лист описаний": sheets_desc,
-        "Примечание": (note or "")[:2000],
+        "Jobs sheet": sheets_jobs,
+        "Descriptions sheet": sheets_desc,
+        "Note": (note or "")[:2000],
     }
     try:
         append_sheet_row(
@@ -1716,7 +2039,7 @@ def _output_scored_job(
         if tg_message_id:
             time.sleep(1)
     else:
-        tg_status = f"SKIP (скор <{MIN_SCORE})"
+        tg_status = f"SKIP (score <{MIN_SCORE})"
 
     jobs_e, desc_e = write_to_sheets(
         ws, sheet_headers, ws_desc, desc_headers, job, scoring, tg_message_id
@@ -1727,7 +2050,7 @@ def _output_scored_job(
     if jobs_e:
         notes.append(f"Jobs: {jobs_e}")
     if desc_e:
-        notes.append(f"Описания: {desc_e}")
+        notes.append(f"Descriptions: {desc_e}")
     append_pipeline_log_row(
         ws_log,
         log_headers,
@@ -1756,11 +2079,92 @@ def _effective_pipeline_mode() -> str:
     return raw if raw in ("fetch", "score", "all") else "all"
 
 
+def _parse_job_published_dt(job: dict) -> datetime | None:
+    raw = str(job.get("created") or "").strip()
+    if not raw or raw.lower() in ("nan", "none"):
+        return None
+
+    # Частый случай: YYYY-MM-DD или ISO-строка от источника.
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})", raw)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return datetime(y, mo, d)
+        except ValueError:
+            return None
+
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def sort_jobs_by_published_desc(job_list: list[dict]) -> list[dict]:
+    def _key(job: dict):
+        dt = _parse_job_published_dt(job)
+        return (dt is not None, dt or datetime.min, build_job_key(job))
+
+    return sorted(job_list, key=_key, reverse=True)
+
+
+def _upsert_fetched_jobs_store(job_list: list[dict]) -> None:
+    """Локальная «база» фетчей: ключ вакансии -> последний снимок + first/last seen."""
+    now = datetime.now().isoformat(timespec="seconds")
+    store = {"updated_at": now, "jobs": {}}
+
+    if FETCHED_JOBS_STORE_PATH.is_file():
+        try:
+            loaded = json.loads(FETCHED_JOBS_STORE_PATH.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("jobs"), dict):
+                store = loaded
+                store["updated_at"] = now
+        except (OSError, ValueError, TypeError):
+            pass
+
+    jobs_map = store.setdefault("jobs", {})
+    added = 0
+    touched = 0
+    for job in job_list:
+        key = build_job_key(job)
+        prev = jobs_map.get(key) or {}
+        if not prev:
+            added += 1
+        touched += 1
+
+        record = {
+            "key": key,
+            "title": job.get("title", ""),
+            "company": job.get("company", ""),
+            "location": job.get("location", ""),
+            "source": job.get("source", ""),
+            "url": job.get("url", ""),
+            "created": job.get("created", ""),
+            "salary_min": job.get("salary_min"),
+            "salary_max": job.get("salary_max"),
+            "description_excerpt": str(job.get("description") or "")[:1200],
+            "first_seen_at": prev.get("first_seen_at") or now,
+            "last_seen_at": now,
+        }
+        jobs_map[key] = record
+
+    FETCHED_JOBS_STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    FETCHED_JOBS_STORE_PATH.write_text(
+        json.dumps(store, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    print(
+        f"  🗄️  Fetch store updated: +{added} new, {touched} touched, "
+        f"{len(jobs_map)} total → {FETCHED_JOBS_STORE_PATH.resolve()}",
+        flush=True,
+    )
+
+
 def _save_pending_jobs(job_list: list) -> None:
     PENDING_JOBS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    sorted_jobs = sort_jobs_by_published_desc(list(job_list))
     payload = {
         "saved_at": datetime.now().isoformat(timespec="seconds"),
-        "jobs": job_list,
+        "jobs": sorted_jobs,
     }
     PENDING_JOBS_PATH.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str),
@@ -1772,43 +2176,59 @@ def _load_pending_jobs() -> tuple[list, str]:
     if not PENDING_JOBS_PATH.is_file():
         return [], ""
     data = json.loads(PENDING_JOBS_PATH.read_text(encoding="utf-8"))
-    return list(data.get("jobs") or []), str(data.get("saved_at") or "")
+    jobs = sort_jobs_by_published_desc(list(data.get("jobs") or []))
+    return jobs, str(data.get("saved_at") or "")
 
 
 def run_fetch_only():
     """Только сбор: источники → дедуп → язык → новые относительно Sheets → файл очереди (без Groq)."""
-    print("\n🚀 Pipeline: FETCH only (без скоринга)\n", flush=True)
+    print("\n🚀 Pipeline: FETCH only (no scoring)\n", flush=True)
     jobs = assemble_jobs()
     jobs = deduplicate(jobs)
     jobs = enrich_adzuna_jobs_from_public_pages(jobs)
+    _upsert_fetched_jobs_store(jobs)
+    jobs = sort_jobs_by_published_desc(jobs)
+    jobs, _geo_removed = filter_geo_barcelona_or_remote(jobs)
     jobs, language_filtered_jobs = filter_language_mismatches(jobs)
 
-    print("\n📊 Connecting to Google Sheets (чтобы отсеять уже учтённые ключи)…", flush=True)
+    print("\n📊 Connecting to Google Sheets (dedup against existing keys)…", flush=True)
     ws, sheet_headers, _, _, _, _ = get_sheet()
     seen_jobs = load_seen_job_keys(ws, sheet_headers)
     new_jobs_full = filter_new_jobs(jobs, seen_jobs)
     _save_pending_jobs(new_jobs_full)
 
     print(
-        f"\n✅ Fetch done. После языкового фильтра в пуле: {len(jobs)}, новых vs Sheets: {len(new_jobs_full)} "
-        f"→ записано в\n   {PENDING_JOBS_PATH.resolve()}",
+        f"\n✅ Fetch done. After geo + language filters: {len(jobs)} in pool, "
+        f"new vs Sheets: {len(new_jobs_full)} → saved to\n   {PENDING_JOBS_PATH.resolve()}",
         flush=True,
     )
     print(
-        f"   Дальше в другое время: `python main.py --score` или PIPELINE_MODE=score",
+        "   Next: `python main.py --score` or PIPELINE_MODE=score",
         flush=True,
     )
 
 
 def run_score_only():
     """Только скоринг: читает очередь из файла, пишет в Sheets/Telegram, обновляет очередь."""
-    print("\n🚀 Pipeline: SCORE only (из файла очереди)\n", flush=True)
+    print("\n🚀 Pipeline: SCORE only (from queue file)\n", flush=True)
     pending, saved_at = _load_pending_jobs()
     if not pending:
-        print(f"  ℹ️  Нет файла очереди или он пуст: {PENDING_JOBS_PATH.resolve()}", flush=True)
-        print("     Сначала: python main.py --fetch", flush=True)
+        print(f"  ℹ️  Queue file missing or empty: {PENDING_JOBS_PATH.resolve()}", flush=True)
+        print("     Run first: python main.py --fetch", flush=True)
         return
-    print(f"  📂 Очередь ({saved_at or '?'}): {len(pending)} вакансий", flush=True)
+    print(f"  📂 Queue ({saved_at or '?'}): {len(pending)} jobs", flush=True)
+    pending = sort_jobs_by_published_desc(pending)
+    pending_before = len(pending)
+    pending, _ = filter_geo_barcelona_or_remote(pending)
+    geo_filtered_queue = pending_before - len(pending)
+    _save_pending_jobs(pending)
+    if not pending:
+        print("  ℹ️  Queue empty after geo filter.", flush=True)
+        return
+    print(
+        f"  🌍 After Barcelona / remote EU·UA filter: {len(pending)} jobs (removed {geo_filtered_queue})",
+        flush=True,
+    )
 
     print("\n📊 Connecting to Google Sheets...", flush=True)
     ws, sheet_headers, ws_desc, desc_headers, ws_log, log_headers = get_sheet()
@@ -1822,7 +2242,7 @@ def run_score_only():
     if MAX_JOBS_TO_SCORE and len(new_jobs_full) > len(new_jobs):
         print(
             f"  🧪 MAX_JOBS_TO_SCORE={MAX_JOBS_TO_SCORE}: "
-            f"скорим {len(new_jobs)} из {len(new_jobs_full)} в очереди",
+            f"scoring {len(new_jobs)} of {len(new_jobs_full)} in queue",
             flush=True,
         )
 
@@ -1832,7 +2252,7 @@ def run_score_only():
     failed_count = 0
 
     if not new_jobs:
-        print("  ℹ️  В очереди нет вакансий, которых ещё нет в таблице.", flush=True)
+        print("  ℹ️  No new jobs in queue (all already in sheet).", flush=True)
 
     for i, job in enumerate(new_jobs, 1):
         print(
@@ -1844,12 +2264,12 @@ def run_score_only():
             scoring, _artifact_path = score_job(job)
         except GroqRateLimitError:
             failed_count += len(new_jobs) - i + 1
-            print("→ остановка (лимит Groq)", flush=True)
+            print("→ stopped (Groq rate limit)", flush=True)
             break
 
         if scoring is None:
             failed_count += 1
-            print("→ пропуск (скоринг не удался)", flush=True)
+            print("→ skip (scoring failed)", flush=True)
             time.sleep(GROQ_REQUEST_PAUSE_SECONDS)
             continue
 
@@ -1867,23 +2287,24 @@ def run_score_only():
     seen_after = load_seen_job_keys(ws, sheet_headers)
     remaining = filter_new_jobs(pending, seen_after)
     _save_pending_jobs(remaining)
-    print(f"\n  💾 Очередь обновлена: осталось {len(remaining)} вакансий → {PENDING_JOBS_PATH.resolve()}", flush=True)
+    print(f"\n  💾 Queue updated: {len(remaining)} jobs left → {PENDING_JOBS_PATH.resolve()}", flush=True)
 
     send_telegram_header(
-        len(pending),
+        pending_before,
         0,
         len(new_jobs_full),
         processed_count,
         failed_count,
         sent_count,
         score_run_cap=MAX_JOBS_TO_SCORE,
+        geo_filtered_count=geo_filtered_queue,
     )
     print(
-        f"\n✅ Score done. Обработано: {processed_count}, ошибок/пропусков: {failed_count}, Telegram: {sent_count}",
+        f"\n✅ Score done. Processed: {processed_count}, failed/skipped: {failed_count}, Telegram: {sent_count}",
         flush=True,
     )
     print(
-        f"  📋 Журнал прогона: лист «{PIPELINE_LOG_SHEET_NAME}» — статусы Telegram и таблиц по каждой вакансии",
+        f"  📋 Run log: sheet «{PIPELINE_LOG_SHEET_NAME}» — Telegram & Sheets status per job",
         flush=True,
     )
     print(
@@ -1901,12 +2322,15 @@ def main():
         run_score_only()
         return
 
-    print("\n🚀 Starting Job Hunter for Yana\n", flush=True)
+    print(f"\n🚀 Starting {PIPELINE_DISPLAY_NAME}\n", flush=True)
 
     # Fetch
     jobs = assemble_jobs()
     jobs = deduplicate(jobs)
     jobs = enrich_adzuna_jobs_from_public_pages(jobs)
+    _upsert_fetched_jobs_store(jobs)
+    jobs = sort_jobs_by_published_desc(jobs)
+    jobs, geo_removed_main = filter_geo_barcelona_or_remote(jobs)
     jobs, language_filtered_jobs = filter_language_mismatches(jobs)
 
     # Google Sheets
@@ -1922,7 +2346,7 @@ def main():
     if MAX_JOBS_TO_SCORE and len(new_jobs_full) > len(new_jobs):
         print(
             f"  🧪 MAX_JOBS_TO_SCORE={MAX_JOBS_TO_SCORE}: "
-            f"скорим {len(new_jobs)} из {len(new_jobs_full)} новых в очереди"
+            f"scoring {len(new_jobs)} of {len(new_jobs_full)} new jobs"
         )
 
     # Score & Output
@@ -1933,7 +2357,7 @@ def main():
 
     if not new_jobs:
         print(
-            "  ℹ️  Нет новых вакансий для скоринга (все уже в таблице или список пуст).",
+            "  ℹ️  No new jobs to score (all already in sheet or list empty).",
             flush=True,
         )
 
@@ -1947,12 +2371,12 @@ def main():
             scoring, _artifact_path = score_job(job)
         except GroqRateLimitError:
             failed_count += len(new_jobs) - i + 1
-            print("→ остановка (лимит Groq)", flush=True)
+            print("→ stopped (Groq rate limit)", flush=True)
             break
 
         if scoring is None:
             failed_count += 1
-            print("→ пропуск (скоринг не удался)", flush=True)
+            print("→ skip (scoring failed)", flush=True)
             time.sleep(GROQ_REQUEST_PAUSE_SECONDS)
             continue
 
@@ -1970,24 +2394,26 @@ def main():
 
     # Итоговое сообщение в Telegram
     send_telegram_header(
-        len(jobs) + len(language_filtered_jobs),
+        len(jobs) + len(language_filtered_jobs) + len(geo_removed_main),
         len(language_filtered_jobs),
         len(new_jobs_full),
         processed_count,
         failed_count,
         sent_count,
         score_run_cap=MAX_JOBS_TO_SCORE,
+        geo_filtered_count=len(geo_removed_main),
     )
 
     print(
-        f"\n✅ Done! Found: {len(jobs) + len(language_filtered_jobs)}, "
+        f"\n✅ Done! Found: {len(jobs) + len(language_filtered_jobs) + len(geo_removed_main)}, "
+        f"Geo-filtered: {len(geo_removed_main)}, "
         f"Language-filtered: {len(language_filtered_jobs)}, "
         f"New in queue: {len(new_jobs_full)}, Scored this run: {len(new_jobs)}, "
         f"Processed: {processed_count}, Failed/skipped: {failed_count}, Sent to Telegram: {sent_count}",
         flush=True,
     )
     print(
-        f"  📋 Журнал прогона: лист «{PIPELINE_LOG_SHEET_NAME}» — статусы Telegram и таблиц по каждой вакансии",
+        f"  📋 Run log: sheet «{PIPELINE_LOG_SHEET_NAME}» — Telegram & Sheets status per job",
         flush=True,
     )
     print(

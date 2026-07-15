@@ -1,6 +1,8 @@
 .env
-# Личные данные кандидата для промпта Groq — не для публичного репозитория
-yana_profile.txt
+# Personal / private data — never commit
+candidate_profile.txt
+search_queries.json
+matching_rules.txt
 google_cred*.json
 google_creds*.json
 log.txt
@@ -9,3 +11,7 @@ prompt_snapshots/
 .venv/
 __pycache__/
 *.pyc
+.DS_Store
+# Private local overrides (profile, notes) — never commit
+local/
+LOCAL.md

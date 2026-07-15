@@ -1,0 +1,42 @@
+# Example candidate profile (fictional — replace with your own)
+
+Name: Alex (example)
+Target roles: Customer Success Manager, Key Account Manager, Client Success, Operations Coordinator
+Seniority: 6+ years in B2B SaaS and healthcare-adjacent client-facing roles
+
+Location preferences:
+- Hybrid or on-site: Barcelona metropolitan area only (commutable within ~45 min)
+- Remote: EU / EEA / Spain-remote / distributed Europe teams
+- Not interested: US-only remote, LATAM-only hubs, on-site outside target metro
+
+Languages:
+- English: fluent (working language)
+- Spanish: B2 — operational and spoken fluency; not native/C1 for legal or ultra-formal marcom
+- Russian / Ukrainian: native
+- Catalan: basic; optional roles only
+- Blockers: roles requiring French, German, Italian, Dutch, Portuguese as primary working languages
+
+Role fit — strong yes:
+- Customer success, account management (existing clients), renewals, onboarding, QBRs
+- Office manager, executive assistant, operations coordinator (structured admin)
+- Field application / product specialist in medtech, diagnostics, lab (with training)
+
+Role fit — weak / no:
+- Pure SDR/BDR, cold outbound hunter, new-logo-only sales
+- Deep software engineering, data science, or legal counsel tracks
+
+Industry:
+- Bonus: medtech, diagnostics, healthcare SaaS, life sciences
+- Neutral: other B2B SaaS if role and location fit
+
+Salary:
+- Target: €32k–45k gross/year in Spain context; flexible for strong remote EU fit
+- Hard pass if explicitly below €28k for senior CS/AM titles
+
+Work authorization:
+- EU work permit / eligible to work in Spain (state in your real profile if relevant)
+
+Notes for the LLM:
+- Prefer farming and expansion within existing accounts over hunting new logos
+- Titles like "Account Manager" in Madrid-only on-site should score low on location
+- "Native Spanish" or "C1 Spanish required" is a soft cap unless profile is updated

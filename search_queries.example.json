@@ -1,0 +1,12 @@
+[
+  {"what": "Customer Success Manager", "where": "Barcelona"},
+  {"what": "Customer Success", "where": "Barcelona"},
+  {"what": "Key Account Manager", "where": "Barcelona"},
+  {"what": "Account Manager", "where": "Barcelona"},
+  {"what": "Client Success Manager", "where": "Barcelona"},
+  {"what": "Office Manager", "where": "Barcelona"},
+  {"what": "Operations Coordinator", "where": "Barcelona"},
+  {"what": "Customer Success Manager remote", "location_override": "European Union"},
+  {"what": "Account Manager remote", "location_override": "European Union"},
+  {"what": "Customer Success remote", "location_override": "Remote"}
+]
