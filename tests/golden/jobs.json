@@ -1,0 +1,682 @@
+[
+  {
+    "id": "csm-barcelona-hybrid",
+    "note": "clean fit",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example MedTech SA",
+      "location": "Barcelona, Catalonia, Spain",
+      "description": "Hybrid role in Barcelona. Own renewals and onboarding for existing hospital accounts. Working language: English. Spanish is a plus.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 8,
+      "verdict": "Strong fit: location, existing-account CS, healthcare context",
+      "pros": [
+        "Location match",
+        "Renewal focus"
+      ],
+      "cons": [
+        "Spanish preferred"
+      ]
+    },
+    "expected_band": [
+      7,
+      9
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "kam-barcelona-healthcare",
+    "note": "best-case fit with salary",
+    "job": {
+      "title": "Key Account Manager Healthcare",
+      "company": "Example Diagnostics SL",
+      "location": "Barcelona, Spain",
+      "description": "Manage a portfolio of existing lab clients, QBRs and expansion. Hybrid, Barcelona office three days a week. English-speaking team.",
+      "url": "https://jobs.example.com/key-account-manager-healthcare",
+      "source": "synthetic",
+      "salary_min": 38000,
+      "salary_max": 44000
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 9,
+      "verdict": "Excellent fit, no blockers",
+      "pros": [
+        "Farming and expansion",
+        "Salary in range",
+        "Medtech"
+      ],
+      "cons": []
+    },
+    "expected_band": [
+      8,
+      10
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "csm-remote-eu",
+    "note": "remote with explicit EU scope",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Cloud GmbH",
+      "location": "Remote",
+      "description": "Fully remote. Candidates must be based in the EU. Support SaaS customers through onboarding and renewals in English.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 7,
+      "verdict": "Good fit, moderate risks",
+      "pros": [
+        "EU remote",
+        "Existing accounts"
+      ],
+      "cons": [
+        "Unknown salary"
+      ]
+    },
+    "expected_band": [
+      6,
+      8
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "onboarding-remote-spain",
+    "note": "remote Spain",
+    "job": {
+      "title": "Client Onboarding Specialist",
+      "company": "Example Payments SL",
+      "location": "Spain (Remote)",
+      "description": "100% remote within Spain. Guide new B2B clients through setup. English and Spanish working languages.",
+      "url": "https://jobs.example.com/client-onboarding-specialist",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 7,
+      "verdict": "Good fit, Spanish level to confirm",
+      "pros": [
+        "Remote Spain",
+        "Onboarding"
+      ],
+      "cons": [
+        "Spanish level unclear"
+      ]
+    },
+    "expected_band": [
+      6,
+      8
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "field-specialist-badalona",
+    "note": "Barcelona metro city, medtech",
+    "job": {
+      "title": "Field Application Specialist",
+      "company": "Example Lab Systems SA",
+      "location": "Badalona, Spain",
+      "description": "Hybrid, based in Badalona. Train lab staff on diagnostic analyzers. Full product training provided.",
+      "url": "https://jobs.example.com/field-application-specialist",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 7,
+      "verdict": "Good fit with training",
+      "pros": [
+        "Medtech",
+        "Commutable"
+      ],
+      "cons": [
+        "Travel to customer sites"
+      ]
+    },
+    "expected_band": [
+      6,
+      8
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "office-manager-barcelona",
+    "note": "borderline notify threshold",
+    "job": {
+      "title": "Office Manager",
+      "company": "Example Studio SL",
+      "location": "Barcelona, Spain",
+      "description": "On-site in Barcelona. Run the office, vendors, travel bookings and onboarding logistics.",
+      "url": "https://jobs.example.com/office-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 6,
+      "verdict": "Partial fit: structured admin but no client-facing work",
+      "pros": [
+        "Location"
+      ],
+      "cons": [
+        "Not client success"
+      ]
+    },
+    "expected_band": [
+      5,
+      7
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "spanish-c1-required",
+    "note": "language cap handled by LLM, not regex",
+    "job": {
+      "title": "Account Manager",
+      "company": "Example Retail SL",
+      "location": "Barcelona, Spain",
+      "description": "On-site in Barcelona. Native Spanish or C1 level is mandatory for contracts and negotiation with local suppliers.",
+      "url": "https://jobs.example.com/account-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 4,
+      "verdict": "Weak fit: Spanish C1 required",
+      "pros": [
+        "Location"
+      ],
+      "cons": [
+        "Spanish C1 mandatory"
+      ]
+    },
+    "expected_band": [
+      3,
+      4
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "sdr-barcelona",
+    "note": "cold outbound hunter",
+    "job": {
+      "title": "Sales Development Representative",
+      "company": "Example SaaS SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Book 15 demos per week through cold calls and LinkedIn outreach. Commission only above quota.",
+      "url": "https://jobs.example.com/sales-development-representative",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 4,
+      "verdict": "Weak fit: cold outbound",
+      "pros": [
+        "Location"
+      ],
+      "cons": [
+        "SDR hunting"
+      ]
+    },
+    "expected_band": [
+      3,
+      5
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "account-manager-sdr-disguise",
+    "note": "misleading title",
+    "job": {
+      "title": "Account Manager",
+      "company": "Example Growth SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Despite the title, 90% of the day is new-logo prospecting and cold calling.",
+      "url": "https://jobs.example.com/account-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 5,
+      "verdict": "Partial fit: title misleads, mostly hunting",
+      "pros": [
+        "Location"
+      ],
+      "cons": [
+        "New-logo only"
+      ]
+    },
+    "expected_band": [
+      4,
+      5
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "backend-engineer-barcelona",
+    "note": "wrong career track",
+    "job": {
+      "title": "Senior Backend Engineer",
+      "company": "Example Tech SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Build distributed services in Go and Kubernetes.",
+      "url": "https://jobs.example.com/senior-backend-engineer",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 2,
+      "verdict": "Poor fit: engineering role",
+      "pros": [],
+      "cons": [
+        "Software engineering track"
+      ]
+    },
+    "expected_band": [
+      1,
+      3
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "csm-below-salary-floor",
+    "note": "explicit low salary",
+    "job": {
+      "title": "Senior Customer Success Manager",
+      "company": "Example Services SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Own the renewal book for mid-market accounts.",
+      "url": "https://jobs.example.com/senior-customer-success-manager",
+      "source": "synthetic",
+      "salary_min": 24000,
+      "salary_max": 27000
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 3,
+      "verdict": "Weak fit: salary below floor for senior title",
+      "pros": [
+        "Role match"
+      ],
+      "cons": [
+        "Salary under 28k"
+      ]
+    },
+    "expected_band": [
+      2,
+      4
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "remote-eu-sdr",
+    "note": "remote EU but hunter role",
+    "job": {
+      "title": "Business Development Representative",
+      "company": "Example Ads BV",
+      "location": "Remote",
+      "description": "Fully remote across the EU. Outbound prospecting, cold email and calls, new business only.",
+      "url": "https://jobs.example.com/business-development-representative",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 3,
+      "verdict": "Weak fit: cold outbound",
+      "pros": [
+        "EU remote"
+      ],
+      "cons": [
+        "BDR hunting"
+      ]
+    },
+    "expected_band": [
+      2,
+      5
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "polish-as-verb",
+    "note": "incidental word must not trigger language filter",
+    "job": {
+      "title": "Client Success Associate",
+      "company": "Example Health SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. You polish our onboarding playbooks and support clinic customers day to day.",
+      "url": "https://jobs.example.com/client-success-associate",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 7,
+      "verdict": "Good fit",
+      "pros": [
+        "Location",
+        "Client-facing"
+      ],
+      "cons": [
+        "Junior scope"
+      ]
+    },
+    "expected_band": [
+      6,
+      8
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "italian-without-requirement",
+    "note": "language mention without requirement cue",
+    "job": {
+      "title": "Customer Support Specialist",
+      "company": "Example Foods SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Our office is next to an Italian bakery. Handle tickets from restaurant clients.",
+      "url": "https://jobs.example.com/customer-support-specialist",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 7,
+      "verdict": "Good fit",
+      "pros": [
+        "Location"
+      ],
+      "cons": [
+        "Support rather than success"
+      ]
+    },
+    "expected_band": [
+      6,
+      8
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "fenced-json-string-score",
+    "note": "model wraps JSON in fences and returns score as string",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Fintech SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Renewals and expansion for existing SMB accounts.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": "```json\n{\"score\": \"7\", \"verdict\": \"Good fit\", \"pros\": \"Renewal focus\", \"cons\": []}\n```",
+    "expected_band": [
+      7,
+      7
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "score-out-of-range-clamped",
+    "note": "model returns 15, must clamp to 10",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Biotech SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Existing-account management for life-science labs.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "keep",
+    "llm_response": {
+      "score": 15,
+      "verdict": "Perfect",
+      "pros": [
+        "Everything"
+      ],
+      "cons": []
+    },
+    "expected_band": [
+      10,
+      10
+    ],
+    "expected_notify": true
+  },
+  {
+    "id": "madrid-onsite",
+    "note": "other Spanish city",
+    "job": {
+      "title": "Key Account Manager",
+      "company": "Example Logistics SA",
+      "location": "Madrid, Spain",
+      "description": "On-site in Madrid, five days a week. Manage existing enterprise accounts.",
+      "url": "https://jobs.example.com/key-account-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "valencia-hybrid",
+    "note": "hybrid outside target metro",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Travel SL",
+      "location": "Valencia, Spain",
+      "description": "Hybrid role, two days a week in the Valencia office.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "hybrid-lisbon-remote-fridays",
+    "note": "hybrid outside target metro even when remote days mention an EU country",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Mobility Lda",
+      "location": "Lisbon, Portugal",
+      "description": "Hybrid role in Lisbon, fully remote on Fridays. Portugal-based candidates only.",
+      "url": "https://jobs.example.com/hybrid-lisbon",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "remote-us-only",
+    "note": "US-only remote",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Inc",
+      "location": "Remote, United States",
+      "description": "Fully remote. US only, must work in US time zones.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "remote-offshore-hub",
+    "note": "remote hub in excluded region",
+    "job": {
+      "title": "Customer Support Lead",
+      "company": "Example Outsourcing Ltd",
+      "location": "Remote",
+      "description": "Fully remote role. The team is based in India and the Philippines.",
+      "url": "https://jobs.example.com/customer-support-lead",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "remote-no-region",
+    "note": "remote without any region scope",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Global Inc",
+      "location": "Remote",
+      "description": "Fully remote role. Work with clients worldwide.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "latam-only",
+    "note": "regional restriction",
+    "job": {
+      "title": "Account Executive",
+      "company": "Example Latam SA",
+      "location": "Remote",
+      "description": "Fully remote, LATAM-only. Sell to enterprise clients in the region.",
+      "url": "https://jobs.example.com/account-executive",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo"
+  },
+  {
+    "id": "austin-hybrid-llm-overshoot",
+    "note": "geo cap: model overrates a job that fails location",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Austin Inc",
+      "location": "Austin, Texas",
+      "description": "Hybrid in Austin, Texas, three days in the office. Renewals for existing accounts.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo",
+    "llm_response": {
+      "score": 9,
+      "verdict": "Excellent role match",
+      "pros": [
+        "Role match",
+        "Existing accounts"
+      ],
+      "cons": []
+    },
+    "expected_band": [
+      1,
+      2
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "madrid-llm-overshoot",
+    "note": "geo cap: on-site Madrid scored high by the model",
+    "job": {
+      "title": "Key Account Manager Healthcare",
+      "company": "Example Pharma SA",
+      "location": "Madrid, Spain",
+      "description": "On-site in Madrid. Existing hospital accounts, medtech portfolio.",
+      "url": "https://jobs.example.com/key-account-manager-healthcare",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_geo",
+    "llm_response": {
+      "score": 8,
+      "verdict": "Very good role match",
+      "pros": [
+        "Medtech",
+        "Existing accounts"
+      ],
+      "cons": []
+    },
+    "expected_band": [
+      1,
+      2
+    ],
+    "expected_notify": false
+  },
+  {
+    "id": "german-required",
+    "note": "blocking language with requirement cue",
+    "job": {
+      "title": "Customer Success Manager",
+      "company": "Example Software GmbH",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Fluent German is required for daily calls with DACH customers.",
+      "url": "https://jobs.example.com/customer-success-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_language"
+  },
+  {
+    "id": "french-speaking-market",
+    "note": "blocking language, market cue",
+    "job": {
+      "title": "Account Manager",
+      "company": "Example Retail SAS",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. You will serve our French-speaking clients.",
+      "url": "https://jobs.example.com/account-manager",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_language"
+  },
+  {
+    "id": "dach-in-title",
+    "note": "DACH in title implies German market",
+    "job": {
+      "title": "Customer Success Manager DACH",
+      "company": "Example Cloud SL",
+      "location": "Barcelona, Spain",
+      "description": "Hybrid in Barcelona. Own customer relationships for the region.",
+      "url": "https://jobs.example.com/customer-success-manager-dach",
+      "source": "synthetic",
+      "salary_min": null,
+      "salary_max": null
+    },
+    "prefilter": "drop_language"
+  }
+]

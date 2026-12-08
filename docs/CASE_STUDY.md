@@ -34,7 +34,7 @@ Non-developers can tune matching without a deploy. This is how I'd structure any
 
 ### 2. Cheap filters before expensive inference
 
-Regex removes ~15–25% of listings on language and geography — **before Groq sees them**.
+Regex drops listings on language and geography — **before Groq sees them**.
 
 Benefits:
 
@@ -65,15 +65,9 @@ Python 3.10+ · JobSpy · Groq API · Telegram · Google Sheets · GitHub Action
 
 ---
 
-## Results (production runs)
+## Evaluation
 
-| Metric | Value |
-|--------|-------|
-| Raw fetch | ~100–130 / day |
-| Pre-filter removal | ~15–25% |
-| New vs sheet history | ~40–80 |
-| Telegram hit rate (≥6) | ~45% of scored |
-| Review time | minutes vs hours |
+28 synthetic postings with expected pre-filter verdicts and score bands, checked offline in CI. See `tests/golden/jobs.json`.
 
 ---
 

@@ -1,4 +1,4 @@
-# Quick check on push/PR: syntax and dependencies (no secrets, no network).
+# Syntax check and offline golden-set eval on push/PR (no secrets, no network).
 name: CI
 
 on:
@@ -25,7 +25,10 @@ jobs:
           cache: pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Syntax check
         run: python -m py_compile main.py reset_and_run.py
+
+      - name: Golden-set eval (offline)
+        run: python -m pytest -v

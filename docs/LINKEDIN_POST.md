@@ -24,7 +24,7 @@ No dedup. No cron. No audit trail. No token budget. Rules trapped in a chat thre
 
 The part I'm proud of: **hybrid design** — deterministic blockers first, LLM only for nuance (role fit, sales vs CS, seniority).
 
-~100 listings in → ~15 high-signal matches out. Minutes of review, not hours of scrolling.
+Backed by a 28-case golden set that runs offline in CI.
 
 🔗 https://github.com/pavelpulso/job-signal-agent  
 Stack: Python · JobSpy · Groq · Telegram · Google Sheets · MIT
